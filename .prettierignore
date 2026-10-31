@@ -1,0 +1,13 @@
+node_modules/
+target/
+.tools/
+.m2/
+.metals/
+.bloop/
+.github/modernize/
+package-lock.json
+*.mv.db
+*.trace.db
+.env
+.env.*
+*.key

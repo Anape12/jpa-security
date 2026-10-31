@@ -1,0 +1,17 @@
+{
+  "plugins": ["prettier-plugin-java", "@prettier/plugin-xml"],
+  "printWidth": 100,
+  "tabWidth": 2,
+  "useTabs": false,
+  "endOfLine": "lf",
+  "proseWrap": "preserve",
+  "xmlWhitespaceSensitivity": "ignore",
+  "overrides": [
+    {
+      "files": "*.java",
+      "options": {
+        "tabWidth": 4
+      }
+    }
+  ]
+}

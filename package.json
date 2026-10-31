@@ -1,0 +1,18 @@
+{
+  "name": "jpa-security",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Development formatting tools for the Java encryption experiment",
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@prettier/plugin-xml": "3.4.2",
+    "prettier": "3.9.10",
+    "prettier-plugin-java": "2.11.0"
+  }
+}

@@ -1,0 +1,9 @@
+/target/
+/.tools/
+/.m2/
+/node_modules/
+/npm-cache/
+*.mv.db
+*.trace.db
+.env
+*.key
