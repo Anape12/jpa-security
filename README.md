@@ -140,6 +140,6 @@ GitHub Actionsは整形・通常テストに加え、専用MySQLを使う結合�
 
 PKCS12はローカル開発用の永続化です。運用向けの外部KMS、ユーザーごとの認可、監査、移行・復旧手順の完成は次段階です。MySQLテストでは同一サーバー内の別DB・別ユーザーによる権限分離を確認し、別ホストへの配置にも対応する入口を用意しています。
 
-次は `nwproject_docker` の生年月日を対象に、保存・取得の接続と既存データの移行を実装します。今回、そのプロジェクトのコードやDBは変更していません。
+`nwproject_docker` 側には、生年月日を対象に保存・取得・更新、権限確認、既存データの移行、専用DBでの再起動・バックアップ復元の検証手順を実装しました。利用先の `docs/birthday-encryption.md` に適用手順があります。稼働中のDBへの適用と本番配備は、別の運用作業です。
 
 参考: [Java KeyStore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html)、[MySQLの接続プール](https://dev.mysql.com/doc/connector-j/en/connector-j-usagenotes-j2ee-concepts-connection-pooling.html)。
