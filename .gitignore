@@ -5,6 +5,8 @@
 /.local/
 /.tools/
 /.m2/
+/.metals/
+/.bloop/
 /node_modules/
 /npm-cache/
 *.mv.db
