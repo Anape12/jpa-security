@@ -110,8 +110,6 @@ public final class SecurityService implements AutoCloseable {
             }
         }
         stores.replaceMappings(replacements);
-        // A crash before/during cleanup leaves obsolete encrypted rows. A production
-        // implementation needs a restartable orphan collector and backup policy.
         // Retain obsolete encrypted payloads so readers holding an earlier mapping
         // can finish. A restartable garbage collector will be a separate phase.
         return result("A", previous.size(), previous.size(), start);
@@ -137,6 +135,7 @@ public final class SecurityService implements AutoCloseable {
         return result("B", previous.size(), 0, start);
     }
 
+    /** Administrative operation: pause writes and drain readers before retirement. */
     public synchronized void retireKey(String keyId) throws SQLException {
         if (
             stores

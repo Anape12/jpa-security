@@ -1,7 +1,12 @@
 param([switch]$Demo, [switch]$MySql, [ValidateRange(1, 100000)][int]$Records = 3)
 $ErrorActionPreference = 'Stop'
+$previousConsoleOutputEncoding = [Console]::OutputEncoding
+$previousPipelineOutputEncoding = $OutputEncoding
 Push-Location $PSScriptRoot
 try {
+    # Java's demo writes UTF-8. Match native output decoding and the console code page.
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [Console]::OutputEncoding
     $mavenCommand = Get-Command mvn -ErrorAction SilentlyContinue
     $localMaven = Join-Path $PSScriptRoot '.tools\apache-maven-3.9.9\bin\mvn.cmd'
     if ($mavenCommand) { $mavenPath = $mavenCommand.Source }
@@ -23,4 +28,8 @@ try {
         & java '-Dfile.encoding=UTF-8' -jar security-demo/target/jpa-security-demo-0.1.0-SNAPSHOT.jar $Records
         if ($LASTEXITCODE -ne 0) { throw "Demo failed (exit $LASTEXITCODE)" }
     }
-} finally { Pop-Location }
+} finally {
+    [Console]::OutputEncoding = $previousConsoleOutputEncoding
+    $OutputEncoding = $previousPipelineOutputEncoding
+    Pop-Location
+}

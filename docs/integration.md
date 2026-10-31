@@ -35,7 +35,7 @@ DDLは本体JAR内と `security-core/src/main/resources/db/mysql` にありま�
 
 ```java
 try (var keys = Pkcs12KeyManagement.create(keyFile, password)) {
-    // 初期鍵を保存。ファイルが既に存在すれば失敗する。
+  // 初期鍵を保存。ファイルが既に存在すれば失敗する。
 }
 ```
 
@@ -58,10 +58,10 @@ DBのバックアップだけでは復旧できません。対応する鍵ファ
 ```java
 // 認可は業務側で確認済みであること。
 try (var security = SecurityService.connect(dataSource, vaultSource, keys)) {
-    String secretId = security.create("1996-04-12");
-    String birthday = security.read(secretId);
-    security.update(secretId, "1996-04-13");
-    security.delete(secretId);
+  String secretId = security.create("1996-04-12");
+  String birthday = security.read(secretId);
+  security.update(secretId, "1996-04-13");
+  security.delete(secretId);
 }
 ```
 

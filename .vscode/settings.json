@@ -1,7 +1,22 @@
 {
   "files.watcherExclude": {
-    "**/target/**": true
+    "**/target/**": true,
+    "**/.m2/**": true,
+    "**/.tools/**": true
   },
+  "java.import.maven.projectNameTemplate": "[groupId]-[artifactId]",
+  "java.configuration.updateBuildConfiguration": "automatic",
+  "java.import.exclusions": [
+    "**/node_modules/**",
+    "**/.metadata/**",
+    "**/archetype-resources/**",
+    "**/META-INF/maven/**",
+    "**/target/**",
+    "**/.m2/**",
+    "**/.tools/**",
+    "**/.metals/**",
+    "**/.bloop/**"
+  ],
   "prettier.requireConfig": true,
   "prettier.documentSelectors": ["**/*.java", "**/*.xml"],
   "[java]": {

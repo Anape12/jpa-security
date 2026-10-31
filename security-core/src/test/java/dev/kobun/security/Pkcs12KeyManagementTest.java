@@ -80,4 +80,28 @@ class Pkcs12KeyManagementTest {
         assertThrows(IllegalStateException.class, keys::rotate);
         assertThrows(IllegalStateException.class, keys::activeKeyId);
     }
+
+    @Test
+    void failedAtomicReplacementDoesNotChangeTheActiveKey() throws Exception {
+        Path file = directory.resolve("keys.p12");
+        Path backup = directory.resolve("backup.p12");
+        try (var keys = Pkcs12KeyManagement.create(file, password())) {
+            String active = keys.activeKeyId();
+            var dek = Gcm.newKey();
+            var wrapped = keys.wrap(dek, "customer");
+            Files.move(file, backup);
+            Files.createDirectory(file);
+            try {
+                assertThrows(IllegalStateException.class, keys::rotate);
+                assertEquals(active, keys.activeKeyId());
+                assertArrayEquals(dek.getEncoded(), keys.unwrap(wrapped, "customer").getEncoded());
+            } finally {
+                Files.delete(file);
+                Files.move(backup, file);
+            }
+        }
+        try (var keys = Pkcs12KeyManagement.open(file, password())) {
+            assertNotNull(keys.activeKeyId());
+        }
+    }
 }

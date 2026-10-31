@@ -13,3 +13,5 @@ package-lock.json
 .env
 .env.*
 *.key
+*.p12
+*.p12.lock
