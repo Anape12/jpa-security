@@ -9,7 +9,11 @@ import java.util.NoSuchElementException;
 /** Two independent DB connections: data DB and restricted mapping vault. */
 final class Stores implements AutoCloseable {
 
-    record Mapping(String id, String token, KeyManagement.WrappedKey key) {}
+    record Mapping(String id, String token, KeyManagement.WrappedKey key, long revision) {
+        Mapping(String id, String token, KeyManagement.WrappedKey key) {
+            this(id, token, key, 0);
+        }
+    }
 
     final Connection data;
     final Connection vault;
@@ -17,20 +21,17 @@ final class Stores implements AutoCloseable {
     Stores(Connection data, Connection vault) throws SQLException {
         this.data = data;
         this.vault = vault;
-        try (var s = data.createStatement()) {
-            s.execute(
-                "CREATE TABLE IF NOT EXISTS payloads (token VARCHAR(36) PRIMARY KEY, nonce VARCHAR(24) NOT NULL, ciphertext CLOB NOT NULL)"
-            );
-        }
-        try (var s = vault.createStatement()) {
-            s.execute(
-                "CREATE TABLE IF NOT EXISTS mappings (record_id VARCHAR(36) PRIMARY KEY, token VARCHAR(36) UNIQUE NOT NULL, key_id VARCHAR(36) NOT NULL, key_nonce VARCHAR(24) NOT NULL, wrapped_key VARCHAR(128) NOT NULL)"
-            );
+        if (data == vault || !data.getAutoCommit() || !vault.getAutoCommit()) {
+            throw new SQLException("Use independent auto-commit connections owned by this service");
         }
     }
 
     void insertPayload(String token, Gcm.Sealed payload) throws SQLException {
-        try (var s = data.prepareStatement("INSERT INTO payloads VALUES (?, ?, ?)")) {
+        try (
+            var s = data.prepareStatement(
+                "INSERT INTO payloads (token, nonce, ciphertext) VALUES (?, ?, ?)"
+            )
+        ) {
             s.setString(1, token);
             s.setString(2, payload.nonce());
             s.setString(3, payload.ciphertext());
@@ -58,7 +59,11 @@ final class Stores implements AutoCloseable {
     }
 
     void insertMapping(Mapping m) throws SQLException {
-        try (var s = vault.prepareStatement("INSERT INTO mappings VALUES (?, ?, ?, ?, ?)")) {
+        try (
+            var s = vault.prepareStatement(
+                "INSERT INTO mappings (record_id, token, key_id, key_nonce, wrapped_key) VALUES (?, ?, ?, ?, ?)"
+            )
+        ) {
             s.setString(1, m.id());
             s.setString(2, m.token());
             s.setString(3, m.key().keyId());
@@ -96,7 +101,8 @@ final class Stores implements AutoCloseable {
             new KeyManagement.WrappedKey(
                 rows.getString("key_id"),
                 new Gcm.Sealed(rows.getString("key_nonce"), rows.getString("wrapped_key"))
-            )
+            ),
+            rows.getLong("revision")
         );
     }
 
@@ -107,7 +113,7 @@ final class Stores implements AutoCloseable {
         vault.setAutoCommit(false);
         try (
             var s = vault.prepareStatement(
-                "UPDATE mappings SET token=?, key_id=?, key_nonce=?, wrapped_key=? WHERE record_id=?"
+                "UPDATE mappings SET token=?, key_id=?, key_nonce=?, wrapped_key=?, revision=revision+1 WHERE record_id=? AND revision=?"
             )
         ) {
             for (var m : replacements) {
@@ -116,7 +122,10 @@ final class Stores implements AutoCloseable {
                 s.setString(3, m.key().sealed().nonce());
                 s.setString(4, m.key().sealed().ciphertext());
                 s.setString(5, m.id());
-                if (s.executeUpdate() != 1) throw new SQLException("Mapping disappeared");
+                s.setLong(6, m.revision());
+                if (s.executeUpdate() != 1) throw new java.sql.SQLTransactionRollbackException(
+                    "Concurrent modification or mapping disappeared"
+                );
             }
             vault.commit();
         } catch (SQLException | RuntimeException e) {
@@ -128,6 +137,18 @@ final class Stores implements AutoCloseable {
             throw e;
         } finally {
             vault.setAutoCommit(true);
+        }
+    }
+
+    void deleteMapping(Mapping mapping) throws SQLException {
+        try (
+            var s = vault.prepareStatement("DELETE FROM mappings WHERE record_id=? AND revision=?")
+        ) {
+            s.setString(1, mapping.id());
+            s.setLong(2, mapping.revision());
+            if (s.executeUpdate() != 1) throw new java.sql.SQLTransactionRollbackException(
+                "Concurrent modification or mapping disappeared"
+            );
         }
     }
 

@@ -15,7 +15,7 @@ class SecurityServiceTest {
 
     @Test
     void realisticCustomerFieldsSurviveStorageAndBothRotations() throws Exception {
-        String customer = Demo.sampleCustomer();
+        String customer = TestSupport.sampleCustomer();
         var expected = List.of(
             "氏名：山田太郎",
             "年齢：30",
@@ -25,7 +25,7 @@ class SecurityServiceTest {
             "セキュリティコード：123"
         );
         assertEquals(expected, customer.lines().toList());
-        try (var s = SecurityService.inMemory()) {
+        try (var s = TestSupport.inMemory()) {
             String id = s.create(customer);
             assertEquals(expected, s.read(id).lines().toList());
             s.rotateB();
@@ -37,7 +37,7 @@ class SecurityServiceTest {
 
     @Test
     void unicodeEmptyAndLongTextRoundTrip() throws Exception {
-        try (var s = SecurityService.inMemory()) {
+        try (var s = TestSupport.inMemory()) {
             for (String text : List.of("", "こだま-かもめ 🌸\n秘密\u0000", "長文".repeat(100_000)))
                 assertEquals(text, s.read(s.create(text)));
             assertThrows(NullPointerException.class, () -> s.create(null));
@@ -47,9 +47,9 @@ class SecurityServiceTest {
 
     @Test
     void samePlaintextGetsIndependentTokensNoncesAndCiphertexts() throws Exception {
-        try (var s = SecurityService.inMemory()) {
-            s.create(Demo.sampleCustomer());
-            s.create(Demo.sampleCustomer());
+        try (var s = TestSupport.inMemory()) {
+            s.create(TestSupport.sampleCustomer());
+            s.create(TestSupport.sampleCustomer());
             var rows = s.inspect();
             assertNotEquals(rows.get(0).token(), rows.get(1).token());
             assertNotEquals(rows.get(0).nonce(), rows.get(1).nonce());
@@ -59,8 +59,8 @@ class SecurityServiceTest {
 
     @Test
     void bRewrapsKeysWithoutChangingAnyPayloadBytes() throws Exception {
-        try (var s = SecurityService.inMemory()) {
-            String first = Demo.sampleCustomer();
+        try (var s = TestSupport.inMemory()) {
+            String first = TestSupport.sampleCustomer();
             String second = first
                 .replace("山田太郎", "佐藤花子")
                 .replace("年齢：30", "年齢：28")
@@ -89,7 +89,7 @@ class SecurityServiceTest {
     @Test
     void aChangesTokensAndPayloadsButKeepsPublicIds() throws Exception {
         try (var f = new Fixture()) {
-            String customer = Demo.sampleCustomer();
+            String customer = TestSupport.sampleCustomer();
             String id = f.service.create(customer);
             var before = f.service.inspect().getFirst();
             var result = f.service.rotateA();
@@ -105,14 +105,14 @@ class SecurityServiceTest {
                 var rows = q.executeQuery("SELECT COUNT(*) FROM payloads")
             ) {
                 rows.next();
-                assertEquals(1, rows.getInt(1));
+                assertEquals(2, rows.getInt(1));
             }
         }
     }
 
     @Test
     void repeatedRotationsAndEmptyDatabaseWork() throws Exception {
-        try (var s = SecurityService.inMemory()) {
+        try (var s = TestSupport.inMemory()) {
             assertEquals(0, s.rotateA().records());
             assertEquals(0, s.rotateB().records());
             String id = s.create("保つ");
@@ -194,7 +194,7 @@ class SecurityServiceTest {
     @Test
     void dataDatabaseContainsNoMappingOrPlaintext() throws Exception {
         try (var f = new Fixture()) {
-            String secret = Demo.sampleCustomer();
+            String secret = TestSupport.sampleCustomer();
             String id = f.service.create(secret);
             assertCustomerIsEncryptedInBothDatabases(f, secret, id);
             f.service.rotateB();
@@ -332,9 +332,12 @@ class SecurityServiceTest {
             "jdbc:h2:mem:vault_" + UUID.randomUUID()
         );
         final InMemoryKeyManagement keys = new InMemoryKeyManagement();
-        final SecurityService service = new SecurityService(data, vault, keys);
+        final SecurityService service;
 
-        Fixture() throws Exception {}
+        Fixture() throws Exception {
+            JdbcSchema.initialize(data, vault);
+            service = new SecurityService(data, vault, keys);
+        }
 
         @Override
         public void close() throws Exception {

@@ -1,4 +1,8 @@
 /target/
+**/target/
+*.p12
+*.p12.lock
+/.local/
 /.tools/
 /.m2/
 /node_modules/

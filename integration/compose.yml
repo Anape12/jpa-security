@@ -1,0 +1,17 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: integration-root-only
+      MYSQL_ROOT_HOST: "%"
+    ports:
+      - "127.0.0.1:${JPA_MYSQL_TEST_PORT:-13316}:3306"
+    volumes:
+      - ./mysql-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 3s
+      timeout: 3s
+      retries: 60

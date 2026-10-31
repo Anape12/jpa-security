@@ -3,6 +3,8 @@ package dev.kobun.security;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.UUID;
+import org.h2.jdbcx.JdbcDataSource;
 
 /**
  * Uses synthetic data only. Never print real customer plaintext in this demo.
@@ -18,7 +20,12 @@ public final class Demo {
             "Records must be 1..100000"
         );
         String sample = sampleCustomer();
-        try (var service = SecurityService.inMemory()) {
+        var data = new JdbcDataSource();
+        data.setURL("jdbc:h2:mem:demo_data_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        var vault = new JdbcDataSource();
+        vault.setURL("jdbc:h2:mem:demo_vault_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        JdbcSchema.initialize(data, vault);
+        try (var service = SecurityService.connect(data, vault, new InMemoryKeyManagement())) {
             var ids = new ArrayList<String>();
             for (int i = 0; i < count; i++) ids.add(
                 service.create(sample + "\n検証レコード番号：" + i)

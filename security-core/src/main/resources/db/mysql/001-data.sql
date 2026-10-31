@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS payloads (
+    token VARCHAR(36) PRIMARY KEY,
+    nonce VARCHAR(24) NOT NULL,
+    ciphertext LONGTEXT NOT NULL
+) ENGINE=InnoDB;

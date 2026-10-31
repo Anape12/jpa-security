@@ -1,4 +1,4 @@
-param([switch]$Demo, [ValidateRange(1, 100000)][int]$Records = 3)
+param([switch]$Demo, [switch]$MySql, [ValidateRange(1, 100000)][int]$Records = 3)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -15,10 +15,12 @@ try {
     }
     & npm run format:check
     if ($LASTEXITCODE -ne 0) { throw 'Formatting check failed. Run npm run format and retry.' }
-    & $mavenPath '-Dmaven.repo.local=.m2/repository' --batch-mode package
+    $buildArguments = @('-Dmaven.repo.local=.m2/repository', '--batch-mode', 'verify')
+    if ($MySql) { $buildArguments += '-Pmysql-it' }
+    & $mavenPath @buildArguments
     if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)" }
     if ($Demo) {
-        & java '-Dfile.encoding=UTF-8' -jar target/jpa-security-0.1.0-SNAPSHOT.jar $Records
+        & java '-Dfile.encoding=UTF-8' -jar security-demo/target/jpa-security-demo-0.1.0-SNAPSHOT.jar $Records
         if ($LASTEXITCODE -ne 0) { throw "Demo failed (exit $LASTEXITCODE)" }
     }
 } finally { Pop-Location }

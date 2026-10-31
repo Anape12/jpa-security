@@ -22,3 +22,22 @@ jobs:
           java-version: "21"
           cache: maven
       - run: mvn --batch-mode verify
+
+  mysql:
+    runs-on: ubuntu-latest
+    env:
+      JPA_MYSQL_HOST_URL: jdbc:mysql://127.0.0.1:13316/
+      JPA_MYSQL_ADMIN_PASSWORD: integration-root-only
+      JPA_MYSQL_DATA_PASSWORD: integration-data-only
+      JPA_MYSQL_VAULT_PASSWORD: integration-vault-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: docker compose -p jpa-security-ci -f integration/compose.yml up -d --wait --wait-timeout 240
+      - run: mvn --batch-mode -Pmysql-it verify
+      - if: always()
+        run: docker compose -p jpa-security-ci -f integration/compose.yml down

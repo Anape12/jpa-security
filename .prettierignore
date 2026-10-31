@@ -1,5 +1,7 @@
 node_modules/
 target/
+**/target/
+.local/
 .tools/
 .m2/
 .metals/

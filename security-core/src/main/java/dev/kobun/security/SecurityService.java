@@ -2,18 +2,15 @@ package dev.kobun.security;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import javax.sql.DataSource;
 
-/**
- * Single-process experiment; synchronized methods serialize reads and
- * rotations.
- */
+/** Request/job-scoped service. Owns its two JDBC connections, but not DataSources or keys. */
 public final class SecurityService implements AutoCloseable {
 
     public record Rotation(
@@ -41,13 +38,17 @@ public final class SecurityService implements AutoCloseable {
         this.keys = Objects.requireNonNull(keys);
     }
 
-    public static SecurityService inMemory() throws SQLException {
-        String suffix = UUID.randomUUID().toString();
-        var data = DriverManager.getConnection("jdbc:h2:mem:data_" + suffix);
+    public static SecurityService connect(
+        DataSource dataSource,
+        DataSource vaultSource,
+        KeyManagement keys
+    ) throws SQLException {
+        Objects.requireNonNull(keys, "keys");
+        var data = dataSource.getConnection();
         try {
-            var vault = DriverManager.getConnection("jdbc:h2:mem:vault_" + suffix);
+            var vault = vaultSource.getConnection();
             try {
-                return new SecurityService(data, vault, new InMemoryKeyManagement());
+                return new SecurityService(data, vault, keys);
             } catch (SQLException | RuntimeException e) {
                 vault.close();
                 throw e;
@@ -103,7 +104,7 @@ public final class SecurityService implements AutoCloseable {
                 var dek = Gcm.newKey();
                 var wrapped = keys.wrap(dek, keyContext(old.id(), token));
                 stores.insertPayload(token, Gcm.seal(dek, plaintext, dataContext(old.id(), token)));
-                replacements.add(new Stores.Mapping(old.id(), token, wrapped));
+                replacements.add(new Stores.Mapping(old.id(), token, wrapped, old.revision()));
             } finally {
                 java.util.Arrays.fill(plaintext, (byte) 0);
             }
@@ -111,7 +112,8 @@ public final class SecurityService implements AutoCloseable {
         stores.replaceMappings(replacements);
         // A crash before/during cleanup leaves obsolete encrypted rows. A production
         // implementation needs a restartable orphan collector and backup policy.
-        for (var old : previous) stores.deletePayload(old.token());
+        // Retain obsolete encrypted payloads so readers holding an earlier mapping
+        // can finish. A restartable garbage collector will be a separate phase.
         return result("A", previous.size(), previous.size(), start);
     }
 
@@ -126,7 +128,9 @@ public final class SecurityService implements AutoCloseable {
         for (var old : previous) {
             String context = keyContext(old.id(), old.token());
             var dek = keys.unwrap(old.key(), context);
-            replacements.add(new Stores.Mapping(old.id(), old.token(), keys.wrap(dek, context)));
+            replacements.add(
+                new Stores.Mapping(old.id(), old.token(), keys.wrap(dek, context), old.revision())
+            );
         }
         stores.replaceMappings(replacements);
         // Old KEKs remain available if anything failed. Retirement is explicit.
@@ -141,6 +145,25 @@ public final class SecurityService implements AutoCloseable {
                 .anyMatch(m -> m.key().keyId().equals(keyId))
         ) throw new IllegalStateException("Key still referenced by live mappings");
         keys.retire(keyId);
+    }
+
+    /** Copy-on-write update; ID stays stable, competing updates are rejected. */
+    public synchronized void update(String id, String plaintext) throws SQLException {
+        Objects.requireNonNull(plaintext, "plaintext");
+        var old = stores.mapping(id);
+        String token = UUID.randomUUID().toString();
+        var dek = Gcm.newKey();
+        var wrapped = keys.wrap(dek, keyContext(id, token));
+        stores.insertPayload(
+            token,
+            Gcm.seal(dek, plaintext.getBytes(StandardCharsets.UTF_8), dataContext(id, token))
+        );
+        stores.replaceMappings(List.of(new Stores.Mapping(id, token, wrapped, old.revision())));
+    }
+
+    /** Removes the live mapping. Historical ciphertext/backups require separate retention management. */
+    public synchronized void delete(String id) throws SQLException {
+        stores.deleteMapping(stores.mapping(id));
     }
 
     public synchronized List<StoredView> inspect() throws SQLException {
