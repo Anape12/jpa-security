@@ -76,12 +76,103 @@ mvn install
 
 ## データと鍵
 
-```text
-公開用ID
-  └─ 対応表DB: token / KEKのID / 暗号化したDEK / 更新世代
-       ├─ データDB: token → nonce / 本文の暗号文
-       └─ KeyManagement: KEK → DEKの復号
+### 実クラスと保存先の関係
+
+図内のライブラリのクラスは、すべて `dev.kobun.security` パッケージにあります。本文を暗号化する鍵がDEK、そのDEKを暗号化して包む管理用鍵がKEKです。
+
+```mermaid
+flowchart TB
+    Caller["利用側アプリ<br/>nwproject_docker: BirthdayRepository"]
+
+    subgraph Core["security-core / dev.kobun.security"]
+        Service["SecurityService<br/>create / read / update / delete / rotateA / rotateB"]
+        Cipher["Gcm<br/>newKey / seal / open"]
+        Storage["Stores<br/>JDBCによる保存・取得"]
+        Keys["KeyManagement<br/>鍵管理インターフェース"]
+        Pkcs12["Pkcs12KeyManagement<br/>PKCS12による鍵の永続化"]
+        Memory["InMemoryKeyManagement<br/>デモ・テスト用の鍵管理"]
+
+        Service -->|本文用DEKの生成・本文の暗号化と復号| Cipher
+        Service -->|暗号文・対応表の保存と取得| Storage
+        Service -->|wrap / unwrap| Keys
+        Pkcs12 -.->|implements| Keys
+        Memory -.->|implements| Keys
+        Pkcs12 -->|DEKの暗号化と復号| Cipher
+        Memory -->|DEKの暗号化と復号| Cipher
+    end
+
+    Caller -->|connectで接続し、公開用IDで操作| Service
+    Storage <-->|tokenで保存・取得| Data[("データDB: payloads<br/>token / nonce / ciphertext")]
+    Storage <-->|record_idで保存・取得| Vault[("対応表DB: mappings<br/>record_id / token / key_id<br/>key_nonce / wrapped_key / revision")]
+    Pkcs12 <-->|KEKの読込・保存| File["DB外のPKCS12ファイル"]
+    Password["利用側が読み込むパスワード"] -->|create / openへ渡す| Pkcs12
 ```
+
+利用側が2つの `DataSource` と `KeyManagement` の実装を `SecurityService.connect(...)` に渡します。`Stores` はライブラリ内部の非公開クラスで、本文の暗号文と対応表を別々のDB接続で扱います。
+
+`nwproject_docker` では、`BirthdayRuntime` が `Pkcs12KeyManagement.open(...)` で鍵を開き、`BirthdayRepository` が `SecurityService` を呼び出します。本人・管理者の権限確認は `BirthdayPolicy`、監査記録は `AuditLogLogic` が担当し、いずれも利用側のクラスです。ユーザー内部IDを本文に含め、復号後の所有関係の照合も `BirthdayRepository` で行います。
+
+DBの初期化用クラスは `JdbcSchema` です。`SecurityService` はスキーマを自動作成しません。利用側の `nwproject_docker` では、スキーマの適用をFlywayで管理します。
+
+### 登録時の呼び出し
+
+`SecurityService.create(plaintext)` は公開用IDと本文トークンを生成し、本文ごとに新しいDEKを作ります。以下は鍵管理に `Pkcs12KeyManagement` を使う場合の成功時の流れです。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Caller as 利用側アプリ
+    participant Service as SecurityService
+    participant Cipher as Gcm
+    participant Keys as Pkcs12KeyManagement
+    participant Storage as Stores
+
+    Caller->>Service: create(plaintext)
+    Service->>Service: UUID.randomUUID()でidとtokenを生成
+    Service->>Cipher: newKey()
+    Cipher-->>Service: 本文用DEK
+    Service->>Keys: wrap(DEK, keyContext(id, token))
+    Keys->>Cipher: seal(KEK, DEKのバイト列, KEKのIDを含むコンテキスト)
+    Cipher-->>Keys: Gcm.Sealed
+    Keys-->>Service: KeyManagement.WrappedKey
+    Service->>Cipher: seal(DEK, 本文のUTF-8バイト列, dataContext(id, token))
+    Cipher-->>Service: Gcm.Sealed
+    Service->>Storage: insertPayload(token, payload)
+    Note over Storage: データDBのpayloadsへ暗号文を保存
+    Service->>Storage: insertMapping(new Stores.Mapping(id, token, wrapped))
+    Note over Storage: 対応表DBのmappingsへ暗号化DEKなどを保存
+    Service-->>Caller: 公開用IDのid
+```
+
+本文の暗号文を先に保存し、その後に対応表を公開します。途中で失敗した場合、参照されない暗号文が残ることはありますが、未保存の本文を指す新しい対応表は公開しません。2つのDBをまたぐ分散トランザクションではありません。
+
+### 取得・復号時の呼び出し
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Caller as 利用側アプリ
+    participant Service as SecurityService
+    participant Storage as Stores
+    participant Keys as Pkcs12KeyManagement
+    participant Cipher as Gcm
+
+    Caller->>Service: read(id)
+    Service->>Storage: mapping(id)
+    Storage-->>Service: Stores.Mapping
+    Note over Storage,Service: token・KEKのID・暗号化DEK・更新世代
+    Service->>Keys: unwrap(mapping.key(), keyContext(id, token))
+    Keys->>Cipher: open(KEK, 暗号化DEK, KEKのIDを含むコンテキスト)
+    Cipher-->>Keys: DEKのバイト列
+    Keys-->>Service: 復号したDEK
+    Service->>Storage: payload(token)
+    Storage-->>Service: Gcm.Sealed
+    Service->>Cipher: open(DEK, 暗号文, dataContext(id, token))
+    Cipher-->>Service: 本文のUTF-8バイト列
+    Service-->>Caller: 復号した本文のString
+```
+
+`Gcm.open(...)` は鍵・暗号文・コンテキストを検証し、一致しなければ `SecurityException` で拒否します。公開用IDは対応表を引く識別子で、利用者の閲覧権限は利用側アプリが確認します。
 
 本文ごとにAES-256のDEKを生成し、KEKで包みます。本文とDEKの暗号化はAES-GCM（96ビットのランダムnonce、128ビット認証タグ）です。公開用ID・トークン・用途・形式バージョンを追加認証データに結び付け、入れ替えを検知します。DEKの包みにはKEKのIDも結び付けます。
 
